@@ -17,8 +17,12 @@
         vllm-requests = plugin;
       };
 
+      # services.vllm-requests (nix/module.nix).
+      nixosModules.default = import ./nix/module.nix { inherit self; };
+
       checks.${system} = {
         package = plugin;
+        module = import ./nix/module-check.nix { inherit self nixpkgs pkgs; };
         # Python finds the entry point vLLM loads, from the package alone.
         entry-point = pkgs.runCommand "vllm-requests-entry-point" { } ''
           PYTHONPATH=${plugin} ${pkgs.python3}/bin/python -I -c '

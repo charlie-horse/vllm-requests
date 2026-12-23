@@ -17,6 +17,22 @@ routes are in [`vllm_requests/plugin.py`](../vllm_requests/plugin.py).
    answers 503 and does nothing.
 4. Restart vLLM. Its log shows `Loaded endpoint plugin requests`.
 
+## NixOS module
+
+The flake's `nixosModules.default` does steps 1 and 3 for a vLLM systemd
+service that already runs on the host. Options:
+[`nix/module.nix`](../nix/module.nix).
+
+1. Import the module and set `services.vllm-requests.enable = true`.
+2. Set `tokenFile` to a file holding the token (for example a sops
+   secret). The unit reads it as a systemd credential.
+3. Set `unit` if the service is not called `vllm`.
+4. Add `requests` to that service's `VLLM_PLUGINS`. The build fails if it
+   is missing.
+
+The service's `vllm` must be a wrapper that prefixes its own `PYTHONPATH`
+(as vllm-sm70's does), so the plugin's entry is added after it.
+
 ## Rules
 
 - Reach the routes only over a private network. Never publish them.
