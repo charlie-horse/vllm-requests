@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>vLLM requests</title>
+<style>
+  :root { color-scheme: light dark; --bg: #fafafa; --fg: #1a1a1a; --muted: #6b6b6b;
+          --card: #fff; --line: #e2e2e2; --accent: #2563eb; --bad: #c62828; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #121212; --fg: #ececec; --muted: #9a9a9a; --card: #1d1d1d;
+            --line: #333; --accent: #60a5fa; --bad: #ef5350; }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; font: 15px/1.4 system-ui, sans-serif; background: var(--bg); color: var(--fg); }
+  header { position: sticky; top: 0; background: var(--bg); padding: 12px 16px;
+           border-bottom: 1px solid var(--line); display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+  h1 { font-size: 17px; margin: 0; }
+  #meta, .muted { color: var(--muted); font-size: 13px; }
+  main { padding: 12px 16px; display: grid; gap: 10px; max-width: 900px; margin: 0 auto; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .top { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+  .id { font-family: ui-monospace, monospace; font-size: 13px; overflow-wrap: anywhere; }
+  .status { font-size: 12px; padding: 1px 8px; border-radius: 99px; border: 1px solid var(--line); white-space: nowrap; }
+  .status.generating { color: var(--accent); border-color: var(--accent); }
+  dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 4px 12px; margin: 8px 0 0; }
+  dt { color: var(--muted); font-size: 12px; } dd { margin: 0; font-variant-numeric: tabular-nums; }
+  button { font: inherit; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--fg); padding: 6px 12px; cursor: pointer; }
+  button.cancel { color: var(--bad); border-color: var(--bad); }
+  button:disabled { opacity: .5; cursor: default; }
+  form { display: flex; gap: 8px; flex-wrap: wrap; }
+  input { font: inherit; flex: 1; min-width: 200px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--fg); }
+  #error { color: var(--bad); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Running requests</h1>
+  <span id="meta"></span>
+</header>
+<main>
+  <form id="login" hidden>
+    <input id="token" type="password" autocomplete="current-password" placeholder="Admin token">
+    <button type="submit">Save</button>
+  </form>
+  <div id="error"></div>
+  <div id="list"></div>
+</main>
+<script>
+"use strict";
+const API = location.pathname.replace(/\/$/, "") + "/api";
+const KEY = "vllm-requests-token";
+const $ = (id) => document.getElementById(id);
+let timer = null;
+
+function fmt(v, digits = 1, unit = "") {
+  return v === null || v === undefined ? "–" : (typeof v === "number" ? v.toFixed(digits) : String(v)) + unit;
+}
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function card(r) {
+  const c = el("div", "card");
+  const top = el("div", "top");
+  top.append(el("span", "id", r.request_id + (r.parent_id ? " (child)" : "")));
+  top.append(el("span", "status " + r.status, r.status));
+  const btn = el("button", "cancel", "Cancel");
+  btn.addEventListener("click", () => cancel(r, btn));
+  top.append(btn);
+  c.append(top);
+  const dl = el("dl");
+  const fields = [
+    ["Age", fmt(r.age_s, 1, " s")],
+    ["Prompt", fmt(r.prompt_tokens, 0)],
+    ["Output", fmt(r.output_tokens, 0) + (r.max_tokens ? " / " + r.max_tokens : "")],
+    ["Tokens/s", fmt(r.tokens_per_s, 1)],
+    ["First token", fmt(r.ttft_s, 2, " s")],
+    ["Cached", fmt(r.cached_tokens, 0)],
+    ["KV tokens", fmt(r.kv_tokens, 0)],
+    ["Preempted", fmt(r.preemptions, 0)],
+  ];
+  if (r.lora) fields.push(["LoRA", r.lora]);
+  for (const [k, v] of fields) { dl.append(el("dt", "", k), el("dd", "", v)); }
+  c.append(dl);
+  return c;
+}
+
+async function call(path, opts = {}) {
+  const token = localStorage.getItem(KEY);
+  if (!token) { showLogin(); throw new Error("Enter the admin token."); }
+  const res = await fetch(API + path, {
+    ...opts, headers: { Authorization: "Bearer " + token }, cache: "no-store",
+  });
+  if (res.status === 401) { showLogin(); throw new Error("The token was refused."); }
+  if (!res.ok) {
+    let detail = res.statusText;
+    try { detail = (await res.json()).detail || detail; } catch (_) {}
+    throw new Error(detail);
+  }
+  return res.json();
+}
+
+async function refresh() {
+  try {
+    const data = await call("");
+    $("error").textContent = "";
+    $("meta").textContent = [data.model, data.requests.length + " running",
+      new Date(data.time * 1000).toLocaleTimeString()].filter(Boolean).join(" · ");
+    const list = $("list");
+    list.replaceChildren(...data.requests.map(card));
+    if (!data.requests.length) list.append(el("p", "muted", "No requests are running."));
+  } catch (e) {
+    $("error").textContent = e.message;
+  }
+}
+
+async function cancel(r, btn) {
+  if (!confirm("Cancel request " + r.request_id + "?")) return;
+  btn.disabled = true;
+  try { await call("/" + encodeURIComponent(r.id) + "/cancel", { method: "POST" }); }
+  catch (e) { $("error").textContent = e.message; }
+  refresh();
+}
+
+function showLogin() { $("login").hidden = false; stop(); }
+function start() { if (!timer && !document.hidden) { refresh(); timer = setInterval(refresh, 1000); } }
+function stop() { clearInterval(timer); timer = null; }
+
+$("login").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  localStorage.setItem(KEY, $("token").value.trim());
+  $("token").value = "";
+  $("login").hidden = true;
+  start();
+});
+document.addEventListener("visibilitychange", () => (document.hidden ? stop() : start()));
+start();
+</script>
+</body>
+</html>

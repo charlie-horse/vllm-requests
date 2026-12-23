@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vllm-requests"
+version = "0.1.0"
+description = "vLLM endpoint plugin: list and cancel running requests, with a web page"
+license = "Apache-2.0"
+requires-python = ">=3.10"
+# vLLM (and with it FastAPI) comes from the server's own environment.
+dependencies = []
+
+[project.entry-points."vllm.endpoint_plugins"]
+requests = "vllm_requests.plugin:RequestsPlugin"
+
+[tool.setuptools]
+packages = ["vllm_requests"]
+
+[tool.setuptools.package-data]
+vllm_requests = ["page.html"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

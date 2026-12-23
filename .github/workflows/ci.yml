@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # The vLLM release vllm-sm70 serves (its patches/BASE and BASE_COMMIT).
+  # Move these together with vllm-sm70's pin.
+  VLLM_TAG: v0.35.0
+  VLLM_COMMIT: 4cc0dd4cb95e7cbe783e2532778520cfda95b914
+  TORCH_VERSION: "2.14.0"
+
+jobs:
+  unit:
+    name: Unit tests (CPU, vLLM wheel)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: .github/workflows/ci.yml
+      - name: Install CPU torch, the vLLM wheel and the plugin
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==${TORCH_VERSION}"
+          python -m pip install --no-deps \
+            "https://wheels.vllm.ai/${VLLM_COMMIT}/vllm-${VLLM_TAG#v}-cp38-abi3-manylinux_2_28_x86_64.whl"
+          curl -fsSL "https://raw.githubusercontent.com/vllm-project/vllm/${VLLM_TAG}/requirements/common.txt" \
+            | grep -vE '^\s*(#|-r|$)' > "$RUNNER_TEMP/vllm-common.txt"
+          python -m pip install -r "$RUNNER_TEMP/vllm-common.txt" pytest httpx
+          python -m pip install --no-deps -e .
+      - run: python -m pytest -q
+
+  nix:
+    name: nix flake check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+        with:
+          # Job-scoped token, only to avoid GitHub API rate limits.
+          github_access_token: ${{ github.token }}
+      - run: nix flake check
